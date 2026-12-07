@@ -15,9 +15,9 @@ import (
 	dbaasbase "github.com/netcracker/qubership-core-lib-go-dbaas-base-client/v3"
 	. "github.com/netcracker/qubership-core-lib-go-dbaas-base-client/v3/model"
 	. "github.com/netcracker/qubership-core-lib-go-dbaas-base-client/v3/testutils"
-	osdbaas "github.com/netcracker/qubership-core-lib-go-dbaas-opensearch-client/v5"
-	"github.com/netcracker/qubership-core-lib-go-dbaas-opensearch-client/v5/api/testdata"
-	"github.com/netcracker/qubership-core-lib-go-dbaas-opensearch-client/v5/model"
+	osdbaas "github.com/netcracker/qubership-core-lib-go-dbaas-opensearch-client/v6"
+	"github.com/netcracker/qubership-core-lib-go-dbaas-opensearch-client/v6/api/testdata"
+	"github.com/netcracker/qubership-core-lib-go-dbaas-opensearch-client/v6/model"
 	"github.com/netcracker/qubership-core-lib-go/v3/configloader"
 	"github.com/netcracker/qubership-core-lib-go/v3/security"
 	"github.com/netcracker/qubership-core-lib-go/v3/serviceloader"
@@ -123,9 +123,9 @@ func (suite *OsAPITestSuite) Test_AddDocumentAndGetIt() {
 	docId := "1"
 	suite.upsertDocument(normalizeName, docId, osClient)
 
-	getReq := opensearchapi.DocumentGetReq{
+	getReq := opensearchapi.GetReq{
 		Index:      normalizeName,
-		DocumentID: docId,
+		ID: docId,
 	}
 	ctx := suite.ctx
 	client, _ := osClient.GetClient(ctx)
@@ -133,7 +133,7 @@ func (suite *OsAPITestSuite) Test_AddDocumentAndGetIt() {
 	assert.Nil(suite.T(), err)
 	suite.checkGetResponse(getResponse.Inspect(), true)
 
-	getSourceReq := opensearchapi.DocumentSourceReq{Index: normalizeName, DocumentID: docId}
+	getSourceReq := opensearchapi.GetSourceReq{Index: normalizeName, ID: docId}
 
 	getSourceResponse, err := client.Document.Source(ctx, getSourceReq)
 	assert.Nil(suite.T(), err)
@@ -161,9 +161,9 @@ func (suite *OsAPITestSuite) Test_BulkOperations() {
 	assert.NotNil(suite.T(), bulkResponse.Inspect().Response.Body)
 	assert.Equal(suite.T(), 200, bulkResponse.Inspect().Response.StatusCode)
 
-	getReq := opensearchapi.DocumentGetReq{
+	getReq := opensearchapi.GetReq{
 		Index:      "test_movies",
-		DocumentID: "2",
+		ID: "2",
 	}
 	getResponse, err := client.Document.Get(ctx, getReq)
 	suite.checkGetResponse(getResponse.Inspect(), true)
@@ -183,7 +183,7 @@ func (suite *OsAPITestSuite) Test_CreateIndex() {
 	`)
 
 	client, _ := osClient.GetClient(suite.ctx)
-	req := opensearchapi.IndicesCreateReq{Body: createBody, Index: indexName}
+	req := opensearchapi.IndicesCreateReq{BodyReader: createBody, Index: indexName}
 	creationResponse, err := client.Indices.Create(suite.ctx, req)
 	assert.Nil(suite.T(), err)
 	t := &testdata.AcknowledgedResponse{}
@@ -193,14 +193,14 @@ func (suite *OsAPITestSuite) Test_CreateIndex() {
 
 	// check such index exists
 	existsReq := opensearchapi.IndicesExistsReq{Indices: []string{indexName}}
-	existsResponse, err := client.Indices.Exists(suite.ctx, existsReq)
+	existsResponse, err := client.Indices.Exists(suite.ctx, &existsReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), existsResponse)
 	assert.Equal(suite.T(), statusOk, existsResponse.StatusCode)
 
 	// check created aliases exist
-	existsAliasReq := opensearchapi.AliasExistsReq{Indices: []string{indexName}, Alias: []string{"alias_test_1", "alias_test_2"}}
-	existsAliasResponse, err := client.Indices.Alias.Exists(suite.ctx, existsAliasReq)
+	existsAliasReq := opensearchapi.IndicesExistsAliasReq{Indices: []string{indexName}, Name: []string{"alias_test_1", "alias_test_2"}}
+	existsAliasResponse, err := client.Indices.Alias.Exists(suite.ctx, &existsAliasReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), existsAliasResponse)
 	assert.Equal(suite.T(), statusOk, existsAliasResponse.StatusCode)
@@ -218,8 +218,8 @@ func (suite *OsAPITestSuite) Test_CloneIndex() {
 
 	client, _ := osClient.GetClient(suite.ctx)
 	// block write operations on initial index
-	blockReq := opensearchapi.IndicesBlockReq{Indices: []string{normalizeName}, Block: "write"}
-	blockResponse, err := client.Indices.Block(suite.ctx, blockReq)
+	blockReq := opensearchapi.IndicesAddBlockReq{Indices: []string{normalizeName}, Block: "write"}
+	blockResponse, err := client.Indices.AddBlock(suite.ctx, blockReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), blockResponse)
 
@@ -237,7 +237,7 @@ func (suite *OsAPITestSuite) Test_CloneIndex() {
 		"sample-alias1": {}
 	  }
 	}`)
-	cloneReq := opensearchapi.IndicesCloneReq{Index: normalizeName, Target: normalizeTargetName, Body: cloneBody}
+	cloneReq := opensearchapi.IndicesCloneReq{Index: normalizeName, Target: normalizeTargetName, BodyReader: cloneBody}
 	cloneResponse, err := client.Indices.Clone(suite.ctx, cloneReq) // not migration case
 	assert.Nil(suite.T(), err)
 	t := &testdata.AcknowledgedResponse{}
@@ -247,9 +247,9 @@ func (suite *OsAPITestSuite) Test_CloneIndex() {
 	assert.Equal(suite.T(), testPrefix+testDelimiter+targetIndex, parsedBody.Index)
 
 	// check such index exists and contains all information
-	getReq := opensearchapi.DocumentGetReq{
+	getReq := opensearchapi.GetReq{
 		Index:      normalizeTargetName,
-		DocumentID: "1",
+		ID: "1",
 	}
 	getResponse, err := client.Document.Get(suite.ctx, getReq)
 	inspect = getResponse.Inspect()
@@ -257,8 +257,8 @@ func (suite *OsAPITestSuite) Test_CloneIndex() {
 	suite.checkGetResponse(inspect, true)
 
 	// check created aliases exist
-	existsAliasReq := opensearchapi.AliasExistsReq{Indices: []string{normalizeTargetName}, Alias: []string{"sample-alias1"}}
-	existsAliasResponse, err := client.Indices.Alias.Exists(suite.ctx, existsAliasReq)
+	existsAliasReq := opensearchapi.IndicesExistsAliasReq{Indices: []string{normalizeTargetName}, Name: []string{"sample-alias1"}}
+	existsAliasResponse, err := client.Indices.Alias.Exists(suite.ctx, &existsAliasReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), existsAliasResponse)
 	assert.Equal(suite.T(), statusOk, existsAliasResponse.StatusCode)
@@ -279,7 +279,7 @@ func (suite *OsAPITestSuite) Test_RolloverIndex() {
 		}
 	`)
 	client, _ := osClient.GetClient(suite.ctx)
-	req := opensearchapi.IndicesCreateReq{Body: createBody, Index: normalizeName}
+	req := opensearchapi.IndicesCreateReq{BodyReader: createBody, Index: normalizeName}
 	creationResponse, err := client.Indices.Create(suite.ctx, req)
 	assert.Nil(suite.T(), err)
 	acknowledgedType := &testdata.AcknowledgedResponse{}
@@ -300,7 +300,7 @@ func (suite *OsAPITestSuite) Test_RolloverIndex() {
 		"rollover_another_alias": {}
 	  }
 	}`)
-	rolloverReq := opensearchapi.IndicesRolloverReq{Alias: "rollover_alias", Index: normalizeTargetName, Body: rolloverBody}
+	rolloverReq := opensearchapi.IndicesRolloverReq{Alias: "rollover_alias", NewIndex: normalizeTargetName, BodyReader: rolloverBody}
 	rolloverResponse, err := client.Indices.Rollover(suite.ctx, rolloverReq)
 	assert.Nil(suite.T(), err)
 	t := &testdata.RolloverResponse{}
@@ -311,14 +311,14 @@ func (suite *OsAPITestSuite) Test_RolloverIndex() {
 	assert.Equal(suite.T(), testPrefix+testDelimiter+targetIndex, parsedRolloverBody.NewIndex)
 
 	// check created aliases exist
-	existsAliasReq := opensearchapi.AliasExistsReq{Indices: []string{normalizeTargetName}, Alias: []string{"rollover_another_alias", "rollover_alias"}}
-	existsAliasResponse, err := client.Indices.Alias.Exists(suite.ctx, existsAliasReq)
+	existsAliasReq := opensearchapi.IndicesExistsAliasReq{Indices: []string{normalizeTargetName}, Name: []string{"rollover_another_alias", "rollover_alias"}}
+	existsAliasResponse, err := client.Indices.Alias.Exists(suite.ctx, &existsAliasReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), existsAliasResponse)
 	assert.Equal(suite.T(), statusOk, existsAliasResponse.StatusCode)
 
-	notExistsAliasReq := opensearchapi.AliasExistsReq{Indices: []string{normalizeName}, Alias: []string{"rollover_alias"}}
-	notExistsAliasResponse, err := client.Indices.Alias.Exists(suite.ctx, notExistsAliasReq)
+	notExistsAliasReq := opensearchapi.IndicesExistsAliasReq{Indices: []string{normalizeName}, Name: []string{"rollover_alias"}}
+	notExistsAliasResponse, err := client.Indices.Alias.Exists(suite.ctx, &notExistsAliasReq)
 	assert.NotNil(suite.T(), notExistsAliasResponse)
 	assert.Equal(suite.T(), statusNotFound, notExistsAliasResponse.StatusCode)
 }
@@ -340,7 +340,7 @@ func (suite *OsAPITestSuite) Test_ShrinkIndex() {
 		}
 	`)
 	client, _ := osClient.GetClient(suite.ctx)
-	req := opensearchapi.IndicesCreateReq{Body: createBody, Index: indexName}
+	req := opensearchapi.IndicesCreateReq{BodyReader: createBody, Index: indexName}
 	creationResponse, err := client.Indices.Create(suite.ctx, req)
 	inspect := creationResponse.Inspect()
 	assert.Nil(suite.T(), err)
@@ -359,15 +359,15 @@ func (suite *OsAPITestSuite) Test_ShrinkIndex() {
 		"shrink_sample-alias": {}
 	  }
 	}`)
-	shrinkReq := opensearchapi.IndicesShrinkReq{Index: indexName, Target: targetIndex, Body: shrinkBody}
+	shrinkReq := opensearchapi.IndicesShrinkReq{Index: indexName, Target: targetIndex, BodyReader: shrinkBody}
 	shrinkResponse, err := client.Indices.Shrink(suite.ctx, shrinkReq)
 	inspect = shrinkResponse.Inspect()
 	parsedBody = (*suite.buildResponseBody(&inspect, t)).(*testdata.AcknowledgedResponse)
 	assert.True(suite.T(), parsedBody.Acknowledged)
 
 	// check created aliases exist
-	existsAliasReq := opensearchapi.AliasExistsReq{Indices: []string{targetIndex}, Alias: []string{"shrink_sample-alias"}}
-	existsAliasResponse, err := client.Indices.Alias.Exists(suite.ctx, existsAliasReq)
+	existsAliasReq := opensearchapi.IndicesExistsAliasReq{Indices: []string{targetIndex}, Name: []string{"shrink_sample-alias"}}
+	existsAliasResponse, err := client.Indices.Alias.Exists(suite.ctx, &existsAliasReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), existsAliasResponse)
 	assert.Equal(suite.T(), statusOk, existsAliasResponse.StatusCode)
@@ -386,7 +386,7 @@ func (suite *OsAPITestSuite) Test_SplitIndex() {
 		  }
 		}
 	`)
-	req := opensearchapi.IndicesCreateReq{Body: createBody, Index: indexName}
+	req := opensearchapi.IndicesCreateReq{BodyReader: createBody, Index: indexName}
 	client, _ := osClient.GetClient(suite.ctx)
 	creationResponse, err := client.Indices.Create(suite.ctx, req)
 	inspect := creationResponse.Inspect()
@@ -406,15 +406,15 @@ func (suite *OsAPITestSuite) Test_SplitIndex() {
 		"split_sample-alias": {}
 	  }
 	}`)
-	splitReq := opensearchapi.IndicesSplitReq{Index: indexName, Target: targetIndex, Body: splitBody}
+	splitReq := opensearchapi.IndicesSplitReq{Index: indexName, Target: targetIndex, BodyReader: splitBody}
 	splitResponse, err := client.Indices.Split(suite.ctx, splitReq)
 	inspect = splitResponse.Inspect()
 	parsedBody = (*suite.buildResponseBody(&inspect, t)).(*testdata.AcknowledgedResponse)
 	assert.True(suite.T(), parsedBody.Acknowledged)
 
 	// check created aliases exist
-	existsAliasReq := opensearchapi.AliasExistsReq{Indices: []string{targetIndex}, Alias: []string{"split_sample-alias"}}
-	existsAliasResponse, err := client.Indices.Alias.Exists(suite.ctx, existsAliasReq)
+	existsAliasReq := opensearchapi.IndicesExistsAliasReq{Indices: []string{targetIndex}, Name: []string{"split_sample-alias"}}
+	existsAliasResponse, err := client.Indices.Alias.Exists(suite.ctx, &existsAliasReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), existsAliasResponse)
 	assert.Equal(suite.T(), statusOk, existsAliasResponse.StatusCode)
@@ -445,9 +445,9 @@ func (suite *OsAPITestSuite) Test_PutComposableIndexTemplate() {
 		  }
 		}
 `)
-	putTemplateReq := opensearchapi.IndexTemplateCreateReq{IndexTemplate: normalizeTemplateName, Body: putTemplateBody}
+	putTemplateReq := opensearchapi.IndicesPutIndexTemplateReq{Name: normalizeTemplateName, BodyReader: putTemplateBody}
 	client, _ := osClient.GetClient(suite.ctx)
-	putTemplateResponse, err := client.IndexTemplate.Create(suite.ctx, putTemplateReq)
+	putTemplateResponse, err := client.Indices.PutIndexTemplate(suite.ctx, putTemplateReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), putTemplateResponse)
 	inspect := putTemplateResponse.Inspect()
@@ -461,14 +461,14 @@ func (suite *OsAPITestSuite) Test_PutComposableIndexTemplate() {
 	suite.createTestIndex(normalizeName, osClient)
 
 	// check created aliases exist
-	existsAliasReq := opensearchapi.AliasExistsReq{Indices: []string{normalizeName}, Alias: []string{"composable_template_alias"}}
-	existsAliasResponse, err := client.Indices.Alias.Exists(suite.ctx, existsAliasReq)
+	existsAliasReq := opensearchapi.IndicesExistsAliasReq{Indices: []string{normalizeName}, Name: []string{"composable_template_alias"}}
+	existsAliasResponse, err := client.Indices.Alias.Exists(suite.ctx, &existsAliasReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), existsAliasResponse)
 	assert.Equal(suite.T(), statusOk, existsAliasResponse.StatusCode)
 
 	// check mapping
-	getMappingReq := opensearchapi.MappingGetReq{Indices: []string{normalizeName}}
+	getMappingReq := opensearchapi.IndicesGetMappingReq{Indices: []string{normalizeName}}
 	getMappingResponse, err := client.Indices.Mapping.Get(suite.ctx, &getMappingReq)
 	inspect = getMappingResponse.Inspect()
 	assert.Nil(suite.T(), err)
@@ -502,8 +502,8 @@ func (suite *OsAPITestSuite) Test_SimulateIndexTemplate() {
 		}
 `)
 	client, _ := osClient.GetClient(suite.ctx)
-	simulateTemplateReq := opensearchapi.IndexTemplateSimulateReq{IndexTemplate: templateName, Body: simulateTemplateBody}
-	simulateTemplateResponse, err := client.IndexTemplate.Simulate(suite.ctx, simulateTemplateReq)
+	simulateTemplateReq := opensearchapi.IndicesSimulateIndexTemplateReq{Name: templateName, BodyReader: simulateTemplateBody}
+	simulateTemplateResponse, err := client.Indices.SimulateIndexTemplate(suite.ctx, simulateTemplateReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), simulateTemplateResponse.Inspect().Response.Body)
 	assert.Equal(suite.T(), statusOk, simulateTemplateResponse.Inspect().Response.StatusCode)
@@ -528,8 +528,8 @@ func (suite *OsAPITestSuite) Test_Reindex() {
 	  }
 	}`)
 	client, _ := osClient.GetClient(suite.ctx)
-	reindexReq := opensearchapi.ReindexReq{Body: reindexBody}
-	reindexResponse, err := client.Reindex(suite.ctx, reindexReq)
+	reindexReq := opensearchapi.ReindexReq{BodyReader: reindexBody}
+	reindexResponse, err := client.Reindex(suite.ctx, &reindexReq)
 	inspect := reindexResponse.Inspect()
 	assert.Nil(suite.T(), err)
 	t := &testdata.ReindexResponse{}
@@ -538,9 +538,9 @@ func (suite *OsAPITestSuite) Test_Reindex() {
 	time.Sleep(3 * time.Second)
 
 	// check such index exists and contains all information
-	getReq := opensearchapi.DocumentGetReq{
+	getReq := opensearchapi.GetReq{
 		Index:      targetIndex,
-		DocumentID: docId,
+		ID: docId,
 	}
 	getResponse, err := client.Document.Get(suite.ctx, getReq)
 	inspect = getResponse.Inspect()
@@ -560,7 +560,7 @@ func (suite *OsAPITestSuite) Test_CAT() {
 		  }
 		}
 	`)
-	createReq := opensearchapi.IndicesCreateReq{Body: createBody, Index: indexName}
+	createReq := opensearchapi.IndicesCreateReq{BodyReader: createBody, Index: indexName}
 	client, _ := osClient.GetClient(suite.ctx)
 	creationResponse, err := client.Indices.Create(suite.ctx, createReq)
 	inspect := creationResponse.Inspect()
@@ -573,7 +573,7 @@ func (suite *OsAPITestSuite) Test_CAT() {
 	suite.upsertDocument(indexName, docId, osClient)
 
 	// catAliases
-	catAliasesReq := opensearchapi.CatAliasesReq{Aliases: []string{"cat_alias"}}
+	catAliasesReq := opensearchapi.CatAliasesReq{Name: []string{"cat_alias"}}
 	catAliasesResponse, err := client.Cat.Aliases(suite.ctx, &catAliasesReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), catAliasesResponse)
@@ -604,7 +604,7 @@ func (suite *OsAPITestSuite) Test_Search() {
 		"match_all": {}
 	  }
 	}`)
-	searchReq := opensearchapi.SearchReq{Indices: []string{normalizeName}, Body: searchBody, Params: opensearchapi.SearchParams{Scroll: time.Minute}}
+	searchReq := opensearchapi.SearchReq{Indices: []string{normalizeName}, BodyReader: searchBody, Params: &opensearchapi.SearchParams{Scroll: time.Minute}}
 	client, _ := osClient.GetClient(suite.ctx)
 	searchResponse, err := client.Search(suite.ctx, &searchReq)
 	inspect := searchResponse.Inspect()
@@ -618,7 +618,7 @@ func (suite *OsAPITestSuite) Test_Search() {
 	assert.Equal(suite.T(), testPrefix+testDelimiter+indexName, hits[0].Index)
 	assert.Equal(suite.T(), docId, hits[0].Id)
 
-	clearReq := opensearchapi.ScrollGetReq{ScrollID: scrollId}
+	clearReq := opensearchapi.ScrollReq{ScrollID: scrollId}
 	clearResponse, err := client.Scroll.Get(suite.ctx, clearReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), clearResponse)
@@ -634,7 +634,7 @@ func (suite *OsAPITestSuite) Test_DocumentCRUD() {
 	suite.upsertDocument(indexName, docId, osClient)
 
 	// check if document exists
-	existsReq := opensearchapi.DocumentExistsReq{Index: indexName, DocumentID: "111"}
+	existsReq := opensearchapi.ExistsReq{Index: indexName, ID: "111"}
 	client, _ := osClient.GetClient(suite.ctx)
 	existsResponse, err := client.Document.Exists(suite.ctx, existsReq)
 	assert.Nil(suite.T(), err)
@@ -648,7 +648,7 @@ func (suite *OsAPITestSuite) Test_DocumentCRUD() {
 			"last_name" : "Wayne"
 		}
 }`)
-	updateReq := opensearchapi.UpdateReq{Index: indexName, DocumentID: docId, Body: updateBody}
+	updateReq := opensearchapi.UpdateReq{Index: indexName, ID: docId, BodyReader: updateBody}
 	updateResponse, err := client.Update(suite.ctx, updateReq)
 	inspect := updateResponse.Inspect()
 	assert.Nil(suite.T(), err)
@@ -660,14 +660,14 @@ func (suite *OsAPITestSuite) Test_DocumentCRUD() {
 	assert.Equal(suite.T(), 2, updateResponseBody.Version)
 
 	// check documents amount
-	countReq := opensearchapi.IndicesCountReq{Indices: []string{indexName}}
-	countResponse, err := client.Indices.Count(suite.ctx, &countReq)
+	countReq := opensearchapi.CountReq{Indices: []string{indexName}}
+	countResponse, err := client.Count(suite.ctx, &countReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), countResponse)
 	assert.Equal(suite.T(), statusOk, countResponse.Inspect().Response.StatusCode)
 
 	// delete document
-	deleteReq := opensearchapi.DocumentDeleteReq{Index: indexName, DocumentID: docId}
+	deleteReq := opensearchapi.DeleteReq{Index: indexName, ID: docId}
 	deleteResponse, err := client.Document.Delete(suite.ctx, deleteReq)
 	inspect = deleteResponse.Inspect()
 	assert.Nil(suite.T(), err)
@@ -677,9 +677,9 @@ func (suite *OsAPITestSuite) Test_DocumentCRUD() {
 	assert.Equal(suite.T(), 3, deleteResponseBody.Version)
 
 	// check document does not exist anymore
-	getReq := opensearchapi.DocumentGetReq{
+	getReq := opensearchapi.GetReq{
 		Index:      indexName,
-		DocumentID: docId,
+		ID: docId,
 	}
 	getResponse, _ := client.Document.Get(suite.ctx, getReq)
 	inspect = getResponse.Inspect()
@@ -702,13 +702,13 @@ func (suite *OsAPITestSuite) Test_IndexCRUD() {
 		}
 	`)
 	client, _ := osClient.GetClient(suite.ctx)
-	req := opensearchapi.IndicesCreateReq{Body: createBody, Index: normalizeName}
+	req := opensearchapi.IndicesCreateReq{BodyReader: createBody, Index: normalizeName}
 	creationResponse, err := client.Indices.Create(suite.ctx, req)
 	assert.Nil(suite.T(), err)
 	assert.True(suite.T(), creationResponse.Acknowledged)
 
 	getReq := opensearchapi.IndicesGetReq{Indices: []string{normalizeName}}
-	getResponse, err := client.Indices.Get(suite.ctx, getReq)
+	getResponse, err := client.Indices.Get(suite.ctx, &getReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), getResponse)
 	inspect := getResponse.Inspect()
@@ -716,26 +716,26 @@ func (suite *OsAPITestSuite) Test_IndexCRUD() {
 	_, isExists := getBody[testPrefix+testDelimiter+indexName]
 	assert.True(suite.T(), isExists)
 
-	closeReq := opensearchapi.IndicesCloseReq{Index: normalizeName}
-	closeResponse, err := client.Indices.Close(suite.ctx, closeReq)
+	closeReq := opensearchapi.IndicesCloseReq{Indices: []string{normalizeName}}
+	closeResponse, err := client.Indices.Close(suite.ctx, &closeReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), closeResponse)
 	assert.Equal(suite.T(), statusOk, closeResponse.Inspect().Response.StatusCode)
 
-	openReq := opensearchapi.IndicesOpenReq{Index: normalizeName}
-	openResponse, err := client.Indices.Open(suite.ctx, openReq)
+	openReq := opensearchapi.IndicesOpenReq{Indices: []string{normalizeName}}
+	openResponse, err := client.Indices.Open(suite.ctx, &openReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), openResponse)
 	assert.Equal(suite.T(), statusOk, openResponse.Inspect().Response.StatusCode)
 
 	deleteReq := opensearchapi.IndicesDeleteReq{Indices: []string{normalizeName}}
-	deleteResponse, err := client.Indices.Delete(suite.ctx, deleteReq)
+	deleteResponse, err := client.Indices.Delete(suite.ctx, &deleteReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), deleteResponse)
 	assert.Equal(suite.T(), statusOk, deleteResponse.Inspect().Response.StatusCode)
 
 	getReq = opensearchapi.IndicesGetReq{Indices: []string{normalizeName}}
-	getResponse, _ = client.Indices.Get(suite.ctx, getReq)
+	getResponse, _ = client.Indices.Get(suite.ctx, &getReq)
 	assert.NotNil(suite.T(), getResponse)
 	assert.Equal(suite.T(), statusNotFound, getResponse.Inspect().Response.StatusCode)
 }
@@ -749,28 +749,28 @@ func (suite *OsAPITestSuite) Test_AliasesCRUD() {
 
 	client, _ := osClient.GetClient(suite.ctx)
 	aliasName := "crud_aliases_alias"
-	putAliasReq := opensearchapi.AliasPutReq{Indices: []string{indexName}, Alias: aliasName}
+	putAliasReq := opensearchapi.IndicesPutAliasReq{Indices: []string{indexName}, Name: aliasName}
 	putAliasesResponse, err := client.Indices.Alias.Put(suite.ctx, putAliasReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), putAliasesResponse)
 
 	// check created aliases exist
-	existsAliasReq := opensearchapi.AliasExistsReq{Indices: []string{indexName}, Alias: []string{aliasName}}
-	existsAliasResponse, err := client.Indices.Alias.Exists(suite.ctx, existsAliasReq)
+	existsAliasReq := opensearchapi.IndicesExistsAliasReq{Indices: []string{indexName}, Name: []string{aliasName}}
+	existsAliasResponse, err := client.Indices.Alias.Exists(suite.ctx, &existsAliasReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), existsAliasResponse)
 	assert.Equal(suite.T(), statusOk, existsAliasResponse.StatusCode)
 
 	// delete alias
-	deleteReq := opensearchapi.AliasDeleteReq{Indices: []string{indexName}, Alias: []string{aliasName}}
-	deleteResponse, err := client.Indices.Alias.Delete(suite.ctx, deleteReq)
+	deleteReq := opensearchapi.IndicesDeleteAliasReq{Indices: []string{indexName}, Name: []string{aliasName}}
+	deleteResponse, err := client.Indices.Alias.Delete(suite.ctx, &deleteReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), deleteResponse)
 	assert.Equal(suite.T(), statusOk, deleteResponse.Inspect().Response.StatusCode)
 
 	// check alias does not exist anymore
-	existsAliasReq = opensearchapi.AliasExistsReq{Indices: []string{indexName}, Alias: []string{aliasName}}
-	existsAliasResponse, _ = client.Indices.Alias.Exists(suite.ctx, existsAliasReq)
+	existsAliasReq = opensearchapi.IndicesExistsAliasReq{Indices: []string{indexName}, Name: []string{aliasName}}
+	existsAliasResponse, _ = client.Indices.Alias.Exists(suite.ctx, &existsAliasReq)
 	assert.NotNil(suite.T(), existsAliasResponse)
 	assert.Equal(suite.T(), statusNotFound, existsAliasResponse.StatusCode)
 }
@@ -791,20 +791,20 @@ func (suite *OsAPITestSuite) Test_Mappings() {
 		}
 	}`)
 	client, _ := osClient.GetClient(suite.ctx)
-	mappingReq := opensearchapi.MappingPutReq{Indices: []string{normalizeName}, Body: mappingBody}
-	mappingResponse, err := client.Indices.Mapping.Put(suite.ctx, mappingReq)
+	mappingReq := opensearchapi.IndicesPutMappingReq{Indices: []string{normalizeName}, BodyReader: mappingBody}
+	mappingResponse, err := client.Indices.Mapping.Put(suite.ctx, &mappingReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), mappingResponse)
 	assert.Equal(suite.T(), statusOk, mappingResponse.Inspect().Response.StatusCode)
 
-	getMappingReq := opensearchapi.MappingGetReq{Indices: []string{normalizeName}}
+	getMappingReq := opensearchapi.IndicesGetMappingReq{Indices: []string{normalizeName}}
 	getMappingResponse, err := client.Indices.Mapping.Get(suite.ctx, &getMappingReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), getMappingResponse)
 	assert.Equal(suite.T(), statusOk, getMappingResponse.Inspect().Response.StatusCode)
 	suite.checkGetMappingResponse(getMappingResponse.Inspect().Response.Body, normalizeName)
 
-	getFieldMappingReq := opensearchapi.MappingFieldReq{Indices: []string{normalizeName}, Fields: []string{"title"}}
+	getFieldMappingReq := opensearchapi.IndicesGetFieldMappingReq{Indices: []string{normalizeName}, Fields: []string{"title"}}
 	getFieldMappingResponse, err := client.Indices.Mapping.Field(suite.ctx, &getFieldMappingReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), getFieldMappingResponse)
@@ -828,13 +828,13 @@ func (suite *OsAPITestSuite) Test_Settings() {
 	  }
 	}`)
 	client, _ := osClient.GetClient(suite.ctx)
-	putSettingsReq := opensearchapi.SettingsPutReq{Indices: []string{normalizeName}, Body: putSettingsBody}
-	putSettingsResponse, err := client.Indices.Settings.Put(suite.ctx, putSettingsReq)
+	putSettingsReq := opensearchapi.IndicesPutSettingsReq{Indices: []string{normalizeName}, BodyReader: putSettingsBody}
+	putSettingsResponse, err := client.Indices.Settings.Put(suite.ctx, &putSettingsReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), putSettingsResponse)
 	assert.Equal(suite.T(), statusOk, putSettingsResponse.Inspect().Response.StatusCode)
 
-	getSettingsReq := opensearchapi.SettingsGetReq{Indices: []string{normalizeName}}
+	getSettingsReq := opensearchapi.IndicesGetSettingsReq{Indices: []string{normalizeName}}
 	getSettingsResponse, err := client.Indices.Settings.Get(suite.ctx, &getSettingsReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), getSettingsResponse)
@@ -875,20 +875,20 @@ func (suite *OsAPITestSuite) Test_IndexTemplate() {
 		}
 `)
 	client, _ := osClient.GetClient(suite.ctx)
-	putTemplateReq := opensearchapi.IndexTemplateCreateReq{IndexTemplate: normalizeTemplateName, Body: putTemplateBody}
-	putTemplateResponse, err := client.IndexTemplate.Create(suite.ctx, putTemplateReq)
+	putTemplateReq := opensearchapi.IndicesPutIndexTemplateReq{Name: normalizeTemplateName, BodyReader: putTemplateBody}
+	putTemplateResponse, err := client.Indices.PutIndexTemplate(suite.ctx, putTemplateReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), putTemplateResponse)
 	assert.True(suite.T(), putTemplateResponse.Acknowledged)
 
-	existsReq := opensearchapi.IndexTemplateExistsReq{IndexTemplate: normalizeTemplateName}
-	existsResponse, err := client.IndexTemplate.Exists(suite.ctx, existsReq)
+	existsReq := opensearchapi.IndicesExistsIndexTemplateReq{Name: normalizeTemplateName}
+	existsResponse, err := client.Indices.ExistsIndexTemplate(suite.ctx, existsReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), existsResponse)
 	assert.Equal(suite.T(), statusOk, existsResponse.StatusCode)
 
-	getReq := opensearchapi.IndexTemplateGetReq{IndexTemplates: normalizeTemplateName}
-	getResponse, err := client.IndexTemplate.Get(suite.ctx, &getReq)
+	getReq := opensearchapi.IndicesGetIndexTemplateReq{Name: normalizeTemplateName}
+	getResponse, err := client.Indices.GetIndexTemplate(suite.ctx, getReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), getResponse)
 	assert.Equal(suite.T(), statusOk, getResponse.Inspect().Response.StatusCode)
@@ -899,14 +899,14 @@ func (suite *OsAPITestSuite) Test_IndexTemplate() {
 	assert.Equal(suite.T(), 1, len(listOfTemplates))
 	assert.Equal(suite.T(), testPrefix+testDelimiter+templateName, listOfTemplates[0].Name)
 
-	deleteReq := opensearchapi.IndexTemplateDeleteReq{IndexTemplate: normalizeTemplateName}
-	deleteResponse, err := client.IndexTemplate.Delete(suite.ctx, deleteReq)
+	deleteReq := opensearchapi.IndicesDeleteIndexTemplateReq{Name: normalizeTemplateName}
+	deleteResponse, err := client.Indices.DeleteIndexTemplate(suite.ctx, deleteReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), deleteResponse)
 	assert.Equal(suite.T(), statusOk, deleteResponse.Inspect().Response.StatusCode)
 
-	existsReq = opensearchapi.IndexTemplateExistsReq{IndexTemplate: normalizeTemplateName}
-	existsResponse, _ = client.IndexTemplate.Exists(suite.ctx, existsReq)
+	existsReq = opensearchapi.IndicesExistsIndexTemplateReq{Name: normalizeTemplateName}
+	existsResponse, _ = client.Indices.ExistsIndexTemplate(suite.ctx, existsReq)
 	assert.NotNil(suite.T(), existsResponse)
 	assert.Equal(suite.T(), statusNotFound, existsResponse.StatusCode)
 }
@@ -919,7 +919,7 @@ func (suite *OsAPITestSuite) Test_IndexRefresh() {
 	suite.createTestIndex(indexName, osClient)
 
 	client, _ := osClient.GetClient(suite.ctx)
-	refreshReq := opensearchapi.IndicesRefreshReq{Index: []string{indexName}}
+	refreshReq := opensearchapi.IndicesRefreshReq{Indices: []string{indexName}}
 	refreshResponse, err := client.Indices.Refresh(suite.ctx, &refreshReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), refreshResponse)
@@ -964,8 +964,8 @@ func (suite *OsAPITestSuite) Test_IndexForcemerge() {
 	suite.createTestIndex(indexName, osClient)
 
 	client, _ := osClient.GetClient(suite.ctx)
-	forcemergeReq := opensearchapi.IndicesForcemergeReq{Indices: []string{indexName}}
-	forcemergeResponse, err := client.Indices.Forcemerge(suite.ctx, &forcemergeReq)
+	forcemergeReq := opensearchapi.IndicesForceMergeReq{Indices: []string{indexName}}
+	forcemergeResponse, err := client.Indices.ForceMerge(suite.ctx, &forcemergeReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), forcemergeResponse)
 	assert.Equal(suite.T(), statusOk, forcemergeResponse.Inspect().Response.StatusCode)
@@ -1005,13 +1005,13 @@ func (suite *OsAPITestSuite) Test_IndexResolve() {
 		  }
 		}
 	`)
-	req := opensearchapi.IndicesCreateReq{Body: createBody, Index: indexName}
+	req := opensearchapi.IndicesCreateReq{BodyReader: createBody, Index: indexName}
 	creationResponse, err := client.Indices.Create(suite.ctx, req)
 	assert.Nil(suite.T(), err)
 	assert.True(suite.T(), creationResponse.Acknowledged)
 
-	resolveReq := opensearchapi.IndicesResolveReq{Indices: []string{"resolve*"}, Params: opensearchapi.IndicesResolveParams{ExpandWildcards: "all"}}
-	resolveResponse, err := client.Indices.Resolve(suite.ctx, resolveReq)
+	resolveReq := opensearchapi.IndicesResolveIndexReq{Name: []string{"resolve*"}, Params: &opensearchapi.IndicesResolveIndexParams{ExpandWildcards: []string{"all"}}}
+	resolveResponse, err := client.Indices.ResolveIndex(suite.ctx, &resolveReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), resolveResponse)
 	assert.Equal(suite.T(), statusOk, resolveResponse.Inspect().Response.StatusCode)
@@ -1095,8 +1095,8 @@ func (suite *OsAPITestSuite) Test_IndexValidateQuery() {
 	  }
 	}`)
 	client, _ := osClient.GetClient(suite.ctx)
-	validateReq := opensearchapi.IndicesValidateQueryReq{Indices: []string{indexName}, Body: bodyReq}
-	validateResponse, err := client.Indices.ValidateQuery(suite.ctx, validateReq)
+	validateReq := opensearchapi.IndicesValidateQueryReq{Indices: []string{indexName}, BodyReader: bodyReq}
+	validateResponse, err := client.Indices.ValidateQuery(suite.ctx, &validateReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), validateResponse)
 	assert.Equal(suite.T(), statusOk, validateResponse.Inspect().Response.StatusCode)
@@ -1113,20 +1113,20 @@ func (suite *OsAPITestSuite) Test_Mget() {
 	docId := "1"
 	req := opensearchapi.IndexReq{
 		Index:      firstIndexName,
-		DocumentID: docId,
+		ID: docId,
 		Body:       firstDocument,
 	}
-	insertResponse, _ := client.Index(suite.ctx, req)
+	insertResponse, _ := client.Document.Index(suite.ctx, req)
 	assert.Equal(suite.T(), statusCreated, insertResponse.Inspect().Response.StatusCode)
 
 	secondDocument := suite.createSampleDocument()
 	secondIndexName := "mget_index_2"
 	secondReq := opensearchapi.IndexReq{
 		Index:      secondIndexName,
-		DocumentID: docId,
+		ID: docId,
 		Body:       secondDocument,
 	}
-	insertResponse, _ = client.Index(suite.ctx, secondReq)
+	insertResponse, _ = client.Document.Index(suite.ctx, secondReq)
 	assert.Equal(suite.T(), statusCreated, insertResponse.Inspect().Response.StatusCode)
 
 	mgetBody := strings.NewReader(`
@@ -1142,7 +1142,7 @@ func (suite *OsAPITestSuite) Test_Mget() {
 		}
 	  ]
 	}`)
-	mgetReq := opensearchapi.MGetReq{Body: mgetBody}
+	mgetReq := opensearchapi.MGetReq{BodyReader: mgetBody}
 	mgetResponse, err := client.MGet(suite.ctx, mgetReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), mgetResponse)
@@ -1162,10 +1162,10 @@ func (suite *OsAPITestSuite) Test_Msearch() {
 	docId := "1"
 	req := opensearchapi.IndexReq{
 		Index:      firstNormalizeName,
-		DocumentID: docId,
+		ID: docId,
 		Body:       firstDocument,
 	}
-	insertResponse, _ := client.Index(suite.ctx, req)
+	insertResponse, _ := client.Document.Index(suite.ctx, req)
 	assert.Equal(suite.T(), statusCreated, insertResponse.Inspect().Response.StatusCode)
 
 	secondDocument := suite.createSampleDocument()
@@ -1174,10 +1174,10 @@ func (suite *OsAPITestSuite) Test_Msearch() {
 	assert.Nil(suite.T(), err2)
 	secondReq := opensearchapi.IndexReq{
 		Index:      secondNormalizeName,
-		DocumentID: docId,
+		ID: docId,
 		Body:       secondDocument,
 	}
-	insertResponse, _ = client.Index(suite.ctx, secondReq)
+	insertResponse, _ = client.Document.Index(suite.ctx, secondReq)
 	assert.Equal(suite.T(), statusCreated, insertResponse.Inspect().Response.StatusCode)
 	time.Sleep(3 * time.Second)
 	msearchBody := strings.NewReader(`
@@ -1187,7 +1187,7 @@ func (suite *OsAPITestSuite) Test_Msearch() {
 		{"query" : {"match_all" : {}}}
 `)
 	msearchReq := opensearchapi.MSearchReq{Body: msearchBody}
-	msearchResponse, err := client.MSearch(suite.ctx, msearchReq)
+	msearchResponse, err := client.MSearch(suite.ctx, &msearchReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), msearchResponse)
 	assert.Equal(suite.T(), statusOk, msearchResponse.Inspect().Response.StatusCode)
@@ -1226,8 +1226,8 @@ func (suite *OsAPITestSuite) Test_Termvectors() {
 	  "term_statistics" : true,
 	  "field_statistics" : true
 	}`)
-	termVecReq := opensearchapi.TermvectorsReq{Index: firstNormalizeName, DocumentID: docId, Body: termVecBody}
-	termVecResponse, err := client.Termvectors(suite.ctx, termVecReq)
+	termVecReq := opensearchapi.TermVectorsReq{Index: firstNormalizeName, ID: docId, BodyReader: termVecBody}
+	termVecResponse, err := client.Document.TermVectors(suite.ctx, termVecReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), termVecResponse)
 	assert.Equal(suite.T(), statusOk, termVecResponse.Inspect().Response.StatusCode)
@@ -1253,8 +1253,8 @@ func (suite *OsAPITestSuite) Test_Termvectors() {
 	   ]
 	}
 	`)
-	mtermVectorsReq := opensearchapi.MTermvectorsReq{Body: mtermVectorsBody}
-	mtermVecResponse, err := client.MTermvectors(suite.ctx, mtermVectorsReq)
+	mtermVectorsReq := opensearchapi.MTermVectorsReq{BodyReader: mtermVectorsBody}
+	mtermVecResponse, err := client.Document.MTermVectors(suite.ctx, mtermVectorsReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), mtermVecResponse)
 	assert.Equal(suite.T(), statusOk, mtermVecResponse.Inspect().Response.StatusCode)
@@ -1317,8 +1317,8 @@ func (suite *OsAPITestSuite) Test_RankEval() {
 	  }
 	}
 `)
-	rankEvalReq := opensearchapi.RankEvalReq{Body: rankEvalBody}
-	rankEvalResponse, err := client.RankEval(suite.ctx, rankEvalReq)
+	rankEvalReq := opensearchapi.RankEvalReq{BodyReader: rankEvalBody}
+	rankEvalResponse, err := client.RankEval(suite.ctx, &rankEvalReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), rankEvalResponse)
 	assert.Equal(suite.T(), statusOk, rankEvalResponse.Inspect().Response.StatusCode)
@@ -1339,13 +1339,18 @@ func (suite *OsAPITestSuite) Test_DocumentWithQuery() {
 		"match_all": {}
 	  }
 	}`)
-	updateReq := opensearchapi.UpdateByQueryReq{Indices: []string{indexName}, Body: updateBody}
-	updateResponse, err := client.UpdateByQuery(suite.ctx, updateReq)
+	updateReq := opensearchapi.UpdateByQueryReq{Indices: []string{indexName}, BodyReader: updateBody}
+	updateResponse, err := client.UpdateByQuery(suite.ctx, &updateReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), updateResponse)
 	assert.Equal(suite.T(), statusOk, updateResponse.Inspect().Response.StatusCode)
-	assert.Equal(suite.T(), 1, updateResponse.Total)
-	assert.Equal(suite.T(), 1, updateResponse.Updated)
+	var updated struct {
+		Total   int `json:"total"`
+		Updated int `json:"updated"`
+	}
+	assert.Nil(suite.T(), json.Unmarshal(updateResponse.Body, &updated))
+	assert.Equal(suite.T(), 1, updated.Total)
+	assert.Equal(suite.T(), 1, updated.Updated)
 	time.Sleep(3 * time.Second)
 
 	deleteBody := strings.NewReader(`{
@@ -1353,17 +1358,22 @@ func (suite *OsAPITestSuite) Test_DocumentWithQuery() {
 		"match_all": {}
 	  }
 	}`)
-	deleteReq := opensearchapi.DocumentDeleteByQueryReq{Indices: []string{indexName}, Body: deleteBody}
-	deleteResponse, err := client.Document.DeleteByQuery(suite.ctx, deleteReq)
+	deleteReq := opensearchapi.DeleteByQueryReq{Indices: []string{indexName}, BodyReader: deleteBody}
+	deleteResponse, err := client.DeleteByQuery(suite.ctx, &deleteReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), deleteResponse)
 	assert.Equal(suite.T(), statusOk, deleteResponse.Inspect().Response.StatusCode)
-	assert.Equal(suite.T(), 1, deleteResponse.Total)
-	assert.Equal(suite.T(), 1, deleteResponse.Deleted)
+	var deleted struct {
+		Total   int `json:"total"`
+		Deleted int `json:"deleted"`
+	}
+	assert.Nil(suite.T(), json.Unmarshal(deleteResponse.Body, &deleted))
+	assert.Equal(suite.T(), 1, deleted.Total)
+	assert.Equal(suite.T(), 1, deleted.Deleted)
 
-	getReq := opensearchapi.DocumentGetReq{
+	getReq := opensearchapi.GetReq{
 		Index:      indexName,
-		DocumentID: docId,
+		ID: docId,
 	}
 	getResponse, _ := client.Document.Get(suite.ctx, getReq)
 	assert.Equal(suite.T(), statusNotFound, getResponse.Inspect().Response.StatusCode)
@@ -1387,8 +1397,8 @@ func (suite *OsAPITestSuite) Test_Explain() {
 	  }
 	}
 	`)
-	explainReq := opensearchapi.DocumentExplainReq{Index: indexName, DocumentID: docId, Body: body}
-	explainResponse, err := client.Document.Explain(suite.ctx, explainReq)
+	explainReq := opensearchapi.ExplainReq{Index: indexName, ID: docId, BodyReader: body}
+	explainResponse, err := client.Explain(suite.ctx, explainReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), explainResponse)
 	assert.Equal(suite.T(), statusOk, explainResponse.Inspect().Response.StatusCode)
@@ -1405,8 +1415,8 @@ func (suite *OsAPITestSuite) Test_FieldCaps() {
 	docId := "11"
 	suite.upsertDocument(normalizeName, docId, osClient)
 
-	fieldCapsReq := opensearchapi.IndicesFieldCapsReq{Indices: []string{normalizeName}, Params: opensearchapi.IndicesFieldCapsParams{Fields: []string{"title"}}}
-	fieldCapsResponse, err := client.Indices.FieldCaps(suite.ctx, fieldCapsReq)
+	fieldCapsReq := opensearchapi.FieldCapsReq{Indices: []string{normalizeName}, Params: &opensearchapi.FieldCapsParams{Fields: []string{"title"}}}
+	fieldCapsResponse, err := client.FieldCaps(suite.ctx, &fieldCapsReq)
 	assert.Nil(suite.T(), err)
 	assert.NotNil(suite.T(), fieldCapsResponse)
 	inspect := fieldCapsResponse.Inspect()
@@ -1507,9 +1517,9 @@ func (suite *OsAPITestSuite) createSampleDocument() *strings.Reader {
 
 func (suite *OsAPITestSuite) upsertDocument(indexName string, docId string, client osdbaas.OpensearchClient) {
 	document := suite.createSampleDocument()
-	req := opensearchapi.DocumentCreateReq{
+	req := opensearchapi.CreateReq{
 		Index:      indexName,
-		DocumentID: docId,
+		ID: docId,
 		Body:       document,
 	}
 	osclient, _ := client.GetClient(suite.ctx)

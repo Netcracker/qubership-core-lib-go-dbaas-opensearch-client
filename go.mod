@@ -1,4 +1,4 @@
-module github.com/netcracker/qubership-core-lib-go-dbaas-opensearch-client/v5
+module github.com/netcracker/qubership-core-lib-go-dbaas-opensearch-client/v6
 
 go 1.26.5
 

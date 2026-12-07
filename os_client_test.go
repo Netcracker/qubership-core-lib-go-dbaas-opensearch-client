@@ -19,8 +19,8 @@ import (
 	basemodel "github.com/netcracker/qubership-core-lib-go-dbaas-base-client/v3/model"
 	"github.com/netcracker/qubership-core-lib-go-dbaas-base-client/v3/model/rest"
 	. "github.com/netcracker/qubership-core-lib-go-dbaas-base-client/v3/testutils"
-	"github.com/netcracker/qubership-core-lib-go-dbaas-opensearch-client/v5/api/testdata"
-	. "github.com/netcracker/qubership-core-lib-go-dbaas-opensearch-client/v5/model"
+	"github.com/netcracker/qubership-core-lib-go-dbaas-opensearch-client/v6/api/testdata"
+	. "github.com/netcracker/qubership-core-lib-go-dbaas-opensearch-client/v6/model"
 	"github.com/netcracker/qubership-core-lib-go/v3/context-propagation/baseproviders/tenant"
 	"github.com/opensearch-project/opensearch-go/v5"
 	"github.com/opensearch-project/opensearch-go/v5/opensearchapi"
@@ -280,10 +280,10 @@ func (suite *DatabaseTestSuite) checkConnectionIsWorking(client OpensearchClient
 	indexName := "database_test"
 	docId := "1"
 	document := suite.createSampleDocument()
-	req := opensearchapi.DocumentCreateReq{
-		Index:      prefix + "_" + indexName,
-		DocumentID: docId,
-		Body:       document,
+	req := opensearchapi.CreateReq{
+		Index: prefix + "_" + indexName,
+		ID:    docId,
+		Body:  document,
 	}
 	transport, err := client.GetClient(ctx)
 	assert.Nil(suite.T(), err)
@@ -294,9 +294,9 @@ func (suite *DatabaseTestSuite) checkConnectionIsWorking(client OpensearchClient
 	assert.Equal(suite.T(), statusCreated, rawResp.StatusCode)
 	time.Sleep(time.Second)
 
-	getReq := opensearchapi.DocumentGetReq{
-		Index:      prefix + "_" + indexName,
-		DocumentID: docId,
+	getReq := opensearchapi.GetReq{
+		Index: prefix + "_" + indexName,
+		ID:    docId,
 	}
 	getResponse, err := transport.Document.Get(ctx, getReq)
 	assert.Nil(suite.T(), err)
@@ -309,9 +309,9 @@ func (suite *DatabaseTestSuite) checkConnectionIsWorking(client OpensearchClient
 	assert.Equal(suite.T(), statusOk, getResponse.Inspect().Response.StatusCode)
 	assert.True(suite.T(), getParsedBody.Found)
 
-	deleteReq := opensearchapi.DocumentDeleteReq{
-		Index:      prefix + "_" + indexName,
-		DocumentID: docId,
+	deleteReq := opensearchapi.DeleteReq{
+		Index: prefix + "_" + indexName,
+		ID:    docId,
 	}
 	deleteResponse, err := transport.Document.Delete(ctx, deleteReq)
 	assert.Nil(suite.T(), err)

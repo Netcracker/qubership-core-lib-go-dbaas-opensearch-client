@@ -10,7 +10,7 @@ import (
 	dbaasbase "github.com/netcracker/qubership-core-lib-go-dbaas-base-client/v3"
 	"github.com/netcracker/qubership-core-lib-go-dbaas-base-client/v3/cache"
 	"github.com/netcracker/qubership-core-lib-go-dbaas-base-client/v3/model/rest"
-	"github.com/netcracker/qubership-core-lib-go-dbaas-opensearch-client/v5/model"
+	"github.com/netcracker/qubership-core-lib-go-dbaas-opensearch-client/v6/model"
 	"github.com/netcracker/qubership-core-lib-go/v3/utils"
 	"github.com/opensearch-project/opensearch-go/v5"
 	"github.com/opensearch-project/opensearch-go/v5/opensearchapi"
@@ -114,9 +114,9 @@ func (o *osClientImpl) getNewPassword(ctx context.Context, classifier map[string
 func (o *osClientImpl) isPasswordValid(ctx context.Context, client *osCache) (bool, error) {
 	prefix := client.connectionProperties["resourcePrefix"].(string)
 	indexName := prefix + "_os_index"
-	existsReq := opensearchapi.DocumentExistsReq{
-		Index:      indexName,
-		DocumentID: "0",
+	existsReq := opensearchapi.ExistsReq{
+		Index: indexName,
+		ID:    "0",
 	}
 	resp, err := client.client.Document.Exists(
 		ctx,
