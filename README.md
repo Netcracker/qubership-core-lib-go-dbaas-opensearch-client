@@ -91,7 +91,7 @@ default one will be used. More about classifiers [here](#classifier)
 | Name         | Description                                                                                                            | type                                                                                                                     |
 |--------------|------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------|
 | Classifier   | function which builds classifier from context. Classifier should be unique for each opensearch db.                     | func(ctx context.Context) map[string]interface{}                                                                         |
-| BaseDbParams | Specific parameters for database creation or getting connection.                                                       | [BaseDbParams](https://github.com/netcracker/qubership-core-lib-go-dbaas-base-client/blob/main#basedbparams) |                                                  |
+| BaseDbParams | Specific parameters for database creation or getting connection.                                                       | [BaseDbParams](https://github.com/Netcracker/qubership-core-lib-go-dbaas-base-client/blob/main/README.md#basedbparams) |                                                  |
 | Delimiter    | Parameters which defines delimiter between prefix and name. Full name = <prefix><delimiter><name> . Default value = "_" | string                                                                                                                   |
 
 Example how to create an instance of Database.
