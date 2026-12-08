@@ -60,10 +60,7 @@ func (o *osClientImpl) createNewOsClient(ctx context.Context, classifier map[str
 			logger.Debugf("Setting secured transport client")
 			o.osConfig.Transport = sslTransportClient
 		}
-		client, err := opensearchapi.NewClient(
-			opensearchapi.Config{
-				Client: *o.osConfig,
-			})
+		client, err := o.newAPIClient()
 		if err != nil {
 			return nil, err
 		}
@@ -73,6 +70,31 @@ func (o *osClientImpl) createNewOsClient(ctx context.Context, classifier map[str
 			connectionProperties: connectionProperties,
 		}
 		return osClient, nil
+	}
+}
+
+// keepRequestsOnDbaasEndpoint disables v5 node discovery so requests stay on the DBaaS URL.
+func keepRequestsOnDbaasEndpoint(cfg *opensearch.Config) {
+	if cfg.DiscoverNodesOnStart == nil {
+		disabled := false
+		cfg.DiscoverNodesOnStart = &disabled
+	}
+	if cfg.DiscoverNodesInterval == 0 {
+		cfg.DiscoverNodesInterval = -1
+	}
+}
+
+func (o *osClientImpl) newAPIClient() (*opensearchapi.Client, error) {
+	keepRequestsOnDbaasEndpoint(o.osConfig)
+	return opensearchapi.NewClient(opensearchapi.Config{Client: *o.osConfig})
+}
+
+func closePreviousOpensearchClient(client *opensearchapi.Client) {
+	if client == nil {
+		return
+	}
+	if err := client.Close(); err != nil {
+		logger.Errorf("failed to stop the previous OpenSearch transport: %v", err)
 	}
 }
 

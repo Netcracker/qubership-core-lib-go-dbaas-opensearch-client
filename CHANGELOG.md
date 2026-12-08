@@ -13,3 +13,8 @@ v5 stays on `github.com/opensearch-project/opensearch-go/v4` v4.8.1 and is not c
 - `OpensearchClient.GetClient` returns `*opensearchapi.Client` from driver v5. Callers of that client follow the v4 to v5 guide: `Document*` request types drop the `Document` prefix, `DocumentID` becomes `ID`, and a raw `io.Reader` body moves from `Body` to `BodyReader` when the operation has a typed body.
 
 `NewClient`, `ServiceDatabase`, `TenantDatabase`, `GetOpensearchClient` and `GetClient` keep the same names and the same roles.
+
+### Runtime
+
+- Node discovery is off unless the config enables it. v5 would replace the DBaaS URL with advertised node addresses.
+- `GetClient` closes the previous transport after a password refresh.

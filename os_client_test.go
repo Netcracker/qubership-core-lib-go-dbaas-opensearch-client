@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"io/ioutil"
 	"net/http"
 	"net/http/httptest"
@@ -39,6 +41,97 @@ const (
 
 	statusCreated = 201
 )
+
+func TestKeepRequestsOnDbaasEndpoint(t *testing.T) {
+	cfg := &opensearch.Config{}
+	keepRequestsOnDbaasEndpoint(cfg)
+	require.NotNil(t, cfg.DiscoverNodesOnStart)
+	assert.False(t, *cfg.DiscoverNodesOnStart)
+	assert.Negative(t, cfg.DiscoverNodesInterval)
+
+	enabled := true
+	explicit := &opensearch.Config{
+		DiscoverNodesOnStart:  &enabled,
+		DiscoverNodesInterval: time.Minute,
+	}
+	keepRequestsOnDbaasEndpoint(explicit)
+	assert.True(t, *explicit.DiscoverNodesOnStart)
+	assert.Equal(t, time.Minute, explicit.DiscoverNodesInterval)
+}
+
+type idleClosingTransport struct {
+	closed chan struct{}
+}
+
+func (t *idleClosingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	return &http.Response{
+		StatusCode: http.StatusUnauthorized,
+		Status:     "401 Unauthorized",
+		Body:       io.NopCloser(strings.NewReader(`{}`)),
+		Header:     make(http.Header),
+		Request:    r,
+	}, nil
+}
+
+func (t *idleClosingTransport) CloseIdleConnections() {
+	select {
+	case <-t.closed:
+	default:
+		close(t.closed)
+	}
+}
+
+type passwordSource struct{}
+
+func (passwordSource) GetOrCreateDb(context.Context, string, map[string]interface{}, rest.BaseDbParams) (*basemodel.LogicalDb, error) {
+	return nil, errors.New("not used")
+}
+
+func (passwordSource) GetConnection(context.Context, string, map[string]interface{}, rest.BaseDbParams) (map[string]interface{}, error) {
+	return map[string]interface{}{"password": "new-secret"}, nil
+}
+
+func TestGetClient_ClosesPreviousTransportAfterPasswordRefresh(t *testing.T) {
+	closed := make(chan struct{})
+	transport := &idleClosingTransport{closed: closed}
+	cfg := &opensearch.Config{
+		Addresses:    []string{"http://127.0.0.1:9"},
+		DisableRetry: true,
+		Transport:    transport,
+	}
+	previous, err := opensearchapi.NewClient(opensearchapi.Config{Client: *cfg})
+	require.NoError(t, err)
+
+	staticClassifier := map[string]interface{}{"scope": "service"}
+	classifierFn := func(ctx context.Context) map[string]interface{} { return staticClassifier }
+	key := cache.NewKey(DB_TYPE, classifierFn(context.Background()))
+	cached := &osCache{
+		client:               previous,
+		connectionProperties: map[string]interface{}{"resourcePrefix": "test"},
+	}
+	impl := &OpensearchClientImpl{
+		osClientImpl: &osClientImpl{
+			dbaasClient: passwordSource{},
+			opensearchCache: &cache.DbaaSCache{
+				LogicalDbCache: map[cache.Key]interface{}{key: cached},
+			},
+			params:   DbParams{Classifier: classifierFn},
+			osConfig: cfg,
+		},
+	}
+
+	client, err := impl.GetClient(context.Background())
+	require.NoError(t, err)
+	require.NotSame(t, previous, client)
+	t.Cleanup(func() { _ = client.Close() })
+	assert.Equal(t, "new-secret", cfg.Password)
+
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("previous transport was not stopped")
+	}
+}
 
 func (suite *DatabaseTestSuite) TestOsClient_GetConnection_ConnectionError() {
 	ctx := context.Background()

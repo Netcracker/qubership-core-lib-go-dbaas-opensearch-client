@@ -36,13 +36,13 @@ func (this *OpensearchClientImpl) GetClient(ctx context.Context) (*opensearchapi
 			return nil, err
 		}
 		clientImpl.osConfig.Password = password
-		osClient.client, err = opensearchapi.NewClient(
-			opensearchapi.Config{
-				Client: *clientImpl.osConfig,
-			})
+		previous := osClient.client
+		osClient.client, err = clientImpl.newAPIClient()
 		if err != nil {
+			osClient.client = previous
 			return nil, err
 		}
+		closePreviousOpensearchClient(previous)
 		logger.Info("db password updated successfully")
 	} else if err != nil {
 		return nil, err

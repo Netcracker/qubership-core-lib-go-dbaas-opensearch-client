@@ -155,6 +155,7 @@ To create osClient use `GetOpensearchClient(config ...*opensearch.Config) (osdba
 Parameters:
 * config *opensearch.Config _optional_ - user may pass desired opensearch.Config or don't pass anything at all. Note that user doesn't have to
   set connection parameters (such as url, user and password) with options, because these parameters will be received from dbaas-aggregator.
+  Node discovery stays off unless `DiscoverNodesOnStart` or a positive `DiscoverNodesInterval` is set.
 
 ```go
     ctx := ctxmanager.InitContext(context.Background(), propagateHeaders()) // preferred way
