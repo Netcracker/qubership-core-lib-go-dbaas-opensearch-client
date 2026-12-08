@@ -91,6 +91,53 @@ func (passwordSource) GetConnection(context.Context, string, map[string]interfac
 	return map[string]interface{}{"password": "new-secret"}, nil
 }
 
+func TestClosePreviousOpensearchClient(t *testing.T) {
+	closePreviousOpensearchClient(nil)
+
+	orig := closeOpensearchClient
+	t.Cleanup(func() { closeOpensearchClient = orig })
+	closeOpensearchClient = func(*opensearchapi.Client) error {
+		return errors.New("stop")
+	}
+	closePreviousOpensearchClient(&opensearchapi.Client{})
+}
+
+func TestGetClient_RestoresPreviousClientWhenRefreshFails(t *testing.T) {
+	transport := &idleClosingTransport{closed: make(chan struct{})}
+	cfg := &opensearch.Config{
+		Addresses:    []string{"http://127.0.0.1:9"},
+		DisableRetry: true,
+		Transport:    transport,
+	}
+	previous, err := opensearchapi.NewClient(opensearchapi.Config{Client: *cfg})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = previous.Close() })
+
+	staticClassifier := map[string]interface{}{"scope": "service"}
+	classifierFn := func(ctx context.Context) map[string]interface{} { return staticClassifier }
+	key := cache.NewKey(DB_TYPE, classifierFn(context.Background()))
+	cached := &osCache{
+		client:               previous,
+		connectionProperties: map[string]interface{}{"resourcePrefix": "test"},
+	}
+	cfg.Addresses = []string{"http://["}
+	impl := &OpensearchClientImpl{
+		osClientImpl: &osClientImpl{
+			dbaasClient: passwordSource{},
+			opensearchCache: &cache.DbaaSCache{
+				LogicalDbCache: map[cache.Key]interface{}{key: cached},
+			},
+			params:   DbParams{Classifier: classifierFn},
+			osConfig: cfg,
+		},
+	}
+
+	client, err := impl.GetClient(context.Background())
+	require.Error(t, err)
+	assert.Nil(t, client)
+	assert.Same(t, previous, cached.client)
+}
+
 func TestGetClient_ClosesPreviousTransportAfterPasswordRefresh(t *testing.T) {
 	closed := make(chan struct{})
 	transport := &idleClosingTransport{closed: closed}

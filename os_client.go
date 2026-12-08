@@ -89,11 +89,13 @@ func (o *osClientImpl) newAPIClient() (*opensearchapi.Client, error) {
 	return opensearchapi.NewClient(opensearchapi.Config{Client: *o.osConfig})
 }
 
+var closeOpensearchClient = (*opensearchapi.Client).Close
+
 func closePreviousOpensearchClient(client *opensearchapi.Client) {
 	if client == nil {
 		return
 	}
-	if err := client.Close(); err != nil {
+	if err := closeOpensearchClient(client); err != nil {
 		logger.Errorf("failed to stop the previous OpenSearch transport: %v", err)
 	}
 }
