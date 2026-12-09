@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 
 	dbaasbase "github.com/netcracker/qubership-core-lib-go-dbaas-base-client/v3"
 	"github.com/netcracker/qubership-core-lib-go-dbaas-base-client/v3/cache"
@@ -30,6 +31,7 @@ type osClientImpl struct {
 	opensearchCache *cache.DbaaSCache
 	params          model.DbParams
 	osConfig        *opensearch.Config
+	passwordRefresh sync.Map
 }
 
 type osCache struct {
@@ -82,6 +84,13 @@ func keepRequestsOnDbaasEndpoint(cfg *opensearch.Config) {
 	if cfg.DiscoverNodesInterval == 0 {
 		cfg.DiscoverNodesInterval = -1
 	}
+}
+
+func (o *osClientImpl) lockPasswordRefresh(key cache.Key) func() {
+	value, _ := o.passwordRefresh.LoadOrStore(key, new(sync.Mutex))
+	mu := value.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
 }
 
 func (o *osClientImpl) newAPIClient() (*opensearchapi.Client, error) {

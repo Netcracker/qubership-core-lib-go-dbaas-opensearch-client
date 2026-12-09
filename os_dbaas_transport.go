@@ -29,7 +29,14 @@ func (this *OpensearchClientImpl) GetClient(ctx context.Context) (*opensearchapi
 		return nil, err
 	}
 	osClient := conn.(*osCache)
+	checked := osClient.client
 	if valid, err := clientImpl.isPasswordValid(ctx, osClient); !valid && err == nil {
+		unlock := clientImpl.lockPasswordRefresh(key)
+		defer unlock()
+		// Another refresh may have replaced the client while the password check ran.
+		if osClient.client != checked {
+			return osClient.client, nil
+		}
 		logger.Info("authentication error, try to get new password")
 		password, err := clientImpl.getNewPassword(ctx, classifier, params)
 		if err != nil {

@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -178,6 +180,109 @@ func TestGetClient_ClosesPreviousTransportAfterPasswordRefresh(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("previous transport was not stopped")
 	}
+}
+
+type barrierTransport struct {
+	trips atomic.Int32
+	need  int32
+	both  chan struct{}
+	once  sync.Once
+}
+
+func (b *barrierTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if b.trips.Add(1) >= b.need {
+		b.once.Do(func() { close(b.both) })
+	}
+	<-b.both
+	return &http.Response{
+		StatusCode: http.StatusUnauthorized,
+		Status:     "401 Unauthorized",
+		Body:       io.NopCloser(strings.NewReader(`{}`)),
+		Header:     make(http.Header),
+		Request:    r,
+	}, nil
+}
+
+func (b *barrierTransport) CloseIdleConnections() {}
+
+type gatingPassword struct {
+	calls   atomic.Int32
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (gatingPassword) GetOrCreateDb(context.Context, string, map[string]interface{}, rest.BaseDbParams) (*basemodel.LogicalDb, error) {
+	return nil, errors.New("not used")
+}
+
+func (g *gatingPassword) GetConnection(context.Context, string, map[string]interface{}, rest.BaseDbParams) (map[string]interface{}, error) {
+	if g.calls.Add(1) == 1 {
+		close(g.entered)
+		<-g.release
+	}
+	return map[string]interface{}{"password": "new-secret"}, nil
+}
+
+func TestGetClient_SerializesPasswordRefresh(t *testing.T) {
+	disabled := false
+	transport := &barrierTransport{need: 2, both: make(chan struct{})}
+	cfg := &opensearch.Config{
+		Addresses:             []string{"http://127.0.0.1:9"},
+		DisableRetry:          true,
+		Transport:             transport,
+		DiscoverNodesOnStart:  &disabled,
+		DiscoverNodesInterval: -1,
+	}
+	previous, err := opensearchapi.NewClient(opensearchapi.Config{Client: *cfg})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = previous.Close() })
+
+	passwords := &gatingPassword{entered: make(chan struct{}), release: make(chan struct{})}
+	staticClassifier := map[string]interface{}{"scope": "service"}
+	classifierFn := func(ctx context.Context) map[string]interface{} { return staticClassifier }
+	key := cache.NewKey(DB_TYPE, classifierFn(context.Background()))
+	cached := &osCache{
+		client:               previous,
+		connectionProperties: map[string]interface{}{"resourcePrefix": "test"},
+	}
+	impl := &OpensearchClientImpl{
+		osClientImpl: &osClientImpl{
+			dbaasClient: passwords,
+			opensearchCache: &cache.DbaaSCache{
+				LogicalDbCache: map[cache.Key]interface{}{key: cached},
+			},
+			params:   DbParams{Classifier: classifierFn},
+			osConfig: cfg,
+		},
+	}
+
+	type result struct {
+		client *opensearchapi.Client
+		err    error
+	}
+	results := make(chan result, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			client, err := impl.GetClient(context.Background())
+			results <- result{client, err}
+		}()
+	}
+
+	<-passwords.entered
+	deadline := time.Now().Add(150 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		require.Equal(t, int32(1), passwords.calls.Load())
+		time.Sleep(5 * time.Millisecond)
+	}
+	close(passwords.release)
+
+	first := <-results
+	second := <-results
+	require.NoError(t, first.err)
+	require.NoError(t, second.err)
+	require.Same(t, first.client, second.client)
+	require.Equal(t, int32(1), passwords.calls.Load())
+	t.Cleanup(func() { _ = first.client.Close() })
 }
 
 func (suite *DatabaseTestSuite) TestOsClient_GetConnection_ConnectionError() {
