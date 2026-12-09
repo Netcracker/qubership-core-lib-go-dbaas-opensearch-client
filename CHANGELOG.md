@@ -18,4 +18,4 @@ v5 stays on `github.com/opensearch-project/opensearch-go/v4` v4.8.1 and is not c
 
 - Node discovery is off unless the config enables it. v5 would replace the DBaaS URL with advertised node addresses.
 - `GetClient` closes the previous transport after a password refresh.
-- Concurrent `GetClient` calls refresh a password once per cache entry.
+- Concurrent `GetClient` calls refresh a password once per cached database, including calls from different clients that share that cache.

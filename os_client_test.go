@@ -61,21 +61,39 @@ func TestKeepRequestsOnDbaasEndpoint(t *testing.T) {
 	assert.Equal(t, time.Minute, explicit.DiscoverNodesInterval)
 }
 
-type idleClosingTransport struct {
+type stubTransport struct {
+	status int
 	closed chan struct{}
+	need   int32
+	trips  atomic.Int32
+	both   chan struct{}
+	once   sync.Once
 }
 
-func (t *idleClosingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+func (t *stubTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if t.need > 0 {
+		if t.trips.Add(1) >= t.need {
+			t.once.Do(func() { close(t.both) })
+		}
+		<-t.both
+	}
+	code := t.status
+	if code == 0 {
+		code = http.StatusUnauthorized
+	}
 	return &http.Response{
-		StatusCode: http.StatusUnauthorized,
-		Status:     "401 Unauthorized",
+		StatusCode: code,
+		Status:     http.StatusText(code),
 		Body:       io.NopCloser(strings.NewReader(`{}`)),
 		Header:     make(http.Header),
 		Request:    r,
 	}, nil
 }
 
-func (t *idleClosingTransport) CloseIdleConnections() {
+func (t *stubTransport) CloseIdleConnections() {
+	if t.closed == nil {
+		return
+	}
 	select {
 	case <-t.closed:
 	default:
@@ -83,14 +101,56 @@ func (t *idleClosingTransport) CloseIdleConnections() {
 	}
 }
 
-type passwordSource struct{}
+type staticPassword struct {
+	password string
+	err      error
+}
 
-func (passwordSource) GetOrCreateDb(context.Context, string, map[string]interface{}, rest.BaseDbParams) (*basemodel.LogicalDb, error) {
+func (staticPassword) GetOrCreateDb(context.Context, string, map[string]interface{}, rest.BaseDbParams) (*basemodel.LogicalDb, error) {
 	return nil, errors.New("not used")
 }
 
-func (passwordSource) GetConnection(context.Context, string, map[string]interface{}, rest.BaseDbParams) (map[string]interface{}, error) {
-	return map[string]interface{}{"password": "new-secret"}, nil
+func (p staticPassword) GetConnection(context.Context, string, map[string]interface{}, rest.BaseDbParams) (map[string]interface{}, error) {
+	if p.err != nil {
+		return nil, p.err
+	}
+	return map[string]interface{}{"password": p.password}, nil
+}
+
+func newTestClient(t *testing.T, transport *stubTransport, passwords dbaasbase.DbaaSClient, dbCache *cache.DbaaSCache) (*OpensearchClientImpl, *osCache, *opensearch.Config) {
+	t.Helper()
+	disabled := false
+	cfg := &opensearch.Config{
+		Addresses:             []string{"http://127.0.0.1:9"},
+		DisableRetry:          true,
+		Transport:             transport,
+		DiscoverNodesOnStart:  &disabled,
+		DiscoverNodesInterval: -1,
+	}
+	classifier := func(context.Context) map[string]interface{} {
+		return map[string]interface{}{"scope": "service"}
+	}
+	key := cache.NewKey(DB_TYPE, classifier(context.Background()))
+	var cached *osCache
+	if dbCache == nil {
+		previous, err := opensearchapi.NewClient(opensearchapi.Config{Client: *cfg})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = previous.Close() })
+		cached = &osCache{
+			client:               previous,
+			connectionProperties: map[string]interface{}{"resourcePrefix": "test"},
+		}
+		dbCache = &cache.DbaaSCache{LogicalDbCache: map[cache.Key]interface{}{key: cached}}
+	} else {
+		cached = dbCache.LogicalDbCache[key].(*osCache)
+	}
+	impl := &OpensearchClientImpl{osClientImpl: &osClientImpl{
+		dbaasClient:     passwords,
+		opensearchCache: dbCache,
+		params:          DbParams{Classifier: classifier},
+		osConfig:        cfg,
+	}}
+	return impl, cached, cfg
 }
 
 func TestClosePreviousOpensearchClient(t *testing.T) {
@@ -105,34 +165,9 @@ func TestClosePreviousOpensearchClient(t *testing.T) {
 }
 
 func TestGetClient_RestoresPreviousClientWhenRefreshFails(t *testing.T) {
-	transport := &idleClosingTransport{closed: make(chan struct{})}
-	cfg := &opensearch.Config{
-		Addresses:    []string{"http://127.0.0.1:9"},
-		DisableRetry: true,
-		Transport:    transport,
-	}
-	previous, err := opensearchapi.NewClient(opensearchapi.Config{Client: *cfg})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = previous.Close() })
-
-	staticClassifier := map[string]interface{}{"scope": "service"}
-	classifierFn := func(ctx context.Context) map[string]interface{} { return staticClassifier }
-	key := cache.NewKey(DB_TYPE, classifierFn(context.Background()))
-	cached := &osCache{
-		client:               previous,
-		connectionProperties: map[string]interface{}{"resourcePrefix": "test"},
-	}
+	impl, cached, cfg := newTestClient(t, &stubTransport{}, staticPassword{password: "new-secret"}, nil)
 	cfg.Addresses = []string{"http://["}
-	impl := &OpensearchClientImpl{
-		osClientImpl: &osClientImpl{
-			dbaasClient: passwordSource{},
-			opensearchCache: &cache.DbaaSCache{
-				LogicalDbCache: map[cache.Key]interface{}{key: cached},
-			},
-			params:   DbParams{Classifier: classifierFn},
-			osConfig: cfg,
-		},
-	}
+	previous := cached.client
 
 	client, err := impl.GetClient(context.Background())
 	require.Error(t, err)
@@ -142,32 +177,8 @@ func TestGetClient_RestoresPreviousClientWhenRefreshFails(t *testing.T) {
 
 func TestGetClient_ClosesPreviousTransportAfterPasswordRefresh(t *testing.T) {
 	closed := make(chan struct{})
-	transport := &idleClosingTransport{closed: closed}
-	cfg := &opensearch.Config{
-		Addresses:    []string{"http://127.0.0.1:9"},
-		DisableRetry: true,
-		Transport:    transport,
-	}
-	previous, err := opensearchapi.NewClient(opensearchapi.Config{Client: *cfg})
-	require.NoError(t, err)
-
-	staticClassifier := map[string]interface{}{"scope": "service"}
-	classifierFn := func(ctx context.Context) map[string]interface{} { return staticClassifier }
-	key := cache.NewKey(DB_TYPE, classifierFn(context.Background()))
-	cached := &osCache{
-		client:               previous,
-		connectionProperties: map[string]interface{}{"resourcePrefix": "test"},
-	}
-	impl := &OpensearchClientImpl{
-		osClientImpl: &osClientImpl{
-			dbaasClient: passwordSource{},
-			opensearchCache: &cache.DbaaSCache{
-				LogicalDbCache: map[cache.Key]interface{}{key: cached},
-			},
-			params:   DbParams{Classifier: classifierFn},
-			osConfig: cfg,
-		},
-	}
+	impl, cached, cfg := newTestClient(t, &stubTransport{closed: closed}, staticPassword{password: "new-secret"}, nil)
+	previous := cached.client
 
 	client, err := impl.GetClient(context.Background())
 	require.NoError(t, err)
@@ -182,86 +193,47 @@ func TestGetClient_ClosesPreviousTransportAfterPasswordRefresh(t *testing.T) {
 	}
 }
 
-type barrierTransport struct {
-	trips atomic.Int32
-	need  int32
-	both  chan struct{}
-	once  sync.Once
+func TestGetClient_ReturnsCachedClientWhenPasswordIsValid(t *testing.T) {
+	impl, cached, _ := newTestClient(t, &stubTransport{status: http.StatusOK}, staticPassword{err: errors.New("refresh failed")}, nil)
+
+	client, err := impl.GetClient(context.Background())
+	require.NoError(t, err)
+	assert.Same(t, cached.client, client)
 }
 
-func (b *barrierTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	if b.trips.Add(1) >= b.need {
-		b.once.Do(func() { close(b.both) })
-	}
-	<-b.both
-	return &http.Response{
-		StatusCode: http.StatusUnauthorized,
-		Status:     "401 Unauthorized",
-		Body:       io.NopCloser(strings.NewReader(`{}`)),
-		Header:     make(http.Header),
-		Request:    r,
-	}, nil
-}
+func TestGetClient_ReturnsErrorWhenPasswordUpdateFails(t *testing.T) {
+	impl, cached, _ := newTestClient(t, &stubTransport{status: http.StatusUnauthorized}, staticPassword{err: errors.New("refresh failed")}, nil)
+	previous := cached.client
 
-func (b *barrierTransport) CloseIdleConnections() {}
+	client, err := impl.GetClient(context.Background())
+	require.Error(t, err)
+	assert.Nil(t, client)
+	assert.Same(t, previous, cached.client)
+}
 
 type gatingPassword struct {
+	staticPassword
 	calls   atomic.Int32
 	entered chan struct{}
 	release chan struct{}
 }
 
-func (gatingPassword) GetOrCreateDb(context.Context, string, map[string]interface{}, rest.BaseDbParams) (*basemodel.LogicalDb, error) {
-	return nil, errors.New("not used")
-}
-
-func (g *gatingPassword) GetConnection(context.Context, string, map[string]interface{}, rest.BaseDbParams) (map[string]interface{}, error) {
+func (g *gatingPassword) GetConnection(ctx context.Context, dbType string, classifier map[string]interface{}, params rest.BaseDbParams) (map[string]interface{}, error) {
 	if g.calls.Add(1) == 1 {
 		close(g.entered)
 		<-g.release
 	}
-	return map[string]interface{}{"password": "new-secret"}, nil
+	return g.staticPassword.GetConnection(ctx, dbType, classifier, params)
 }
 
-func TestGetClient_SerializesPasswordRefresh(t *testing.T) {
-	disabled := false
-	transport := &barrierTransport{need: 2, both: make(chan struct{})}
-	cfg := &opensearch.Config{
-		Addresses:             []string{"http://127.0.0.1:9"},
-		DisableRetry:          true,
-		Transport:             transport,
-		DiscoverNodesOnStart:  &disabled,
-		DiscoverNodesInterval: -1,
-	}
-	previous, err := opensearchapi.NewClient(opensearchapi.Config{Client: *cfg})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = previous.Close() })
-
-	passwords := &gatingPassword{entered: make(chan struct{}), release: make(chan struct{})}
-	staticClassifier := map[string]interface{}{"scope": "service"}
-	classifierFn := func(ctx context.Context) map[string]interface{} { return staticClassifier }
-	key := cache.NewKey(DB_TYPE, classifierFn(context.Background()))
-	cached := &osCache{
-		client:               previous,
-		connectionProperties: map[string]interface{}{"resourcePrefix": "test"},
-	}
-	impl := &OpensearchClientImpl{
-		osClientImpl: &osClientImpl{
-			dbaasClient: passwords,
-			opensearchCache: &cache.DbaaSCache{
-				LogicalDbCache: map[cache.Key]interface{}{key: cached},
-			},
-			params:   DbParams{Classifier: classifierFn},
-			osConfig: cfg,
-		},
-	}
-
+func assertOnePasswordRefresh(t *testing.T, passwords *gatingPassword, clients ...*OpensearchClientImpl) {
+	t.Helper()
 	type result struct {
 		client *opensearchapi.Client
 		err    error
 	}
-	results := make(chan result, 2)
-	for i := 0; i < 2; i++ {
+	results := make(chan result, len(clients))
+	for _, impl := range clients {
 		go func() {
 			client, err := impl.GetClient(context.Background())
 			results <- result{client, err}
@@ -283,6 +255,28 @@ func TestGetClient_SerializesPasswordRefresh(t *testing.T) {
 	require.Same(t, first.client, second.client)
 	require.Equal(t, int32(1), passwords.calls.Load())
 	t.Cleanup(func() { _ = first.client.Close() })
+}
+
+func TestGetClient_SerializesPasswordRefresh(t *testing.T) {
+	passwords := &gatingPassword{
+		staticPassword: staticPassword{password: "new-secret"},
+		entered:        make(chan struct{}),
+		release:        make(chan struct{}),
+	}
+	impl, _, _ := newTestClient(t, &stubTransport{need: 2, both: make(chan struct{})}, passwords, nil)
+	assertOnePasswordRefresh(t, passwords, impl, impl)
+}
+
+func TestGetClient_SerializesPasswordRefreshAcrossWrappers(t *testing.T) {
+	transport := &stubTransport{need: 2, both: make(chan struct{})}
+	passwords := &gatingPassword{
+		staticPassword: staticPassword{password: "new-secret"},
+		entered:        make(chan struct{}),
+		release:        make(chan struct{}),
+	}
+	first, _, _ := newTestClient(t, transport, passwords, nil)
+	second, _, _ := newTestClient(t, transport, passwords, first.osClientImpl.opensearchCache)
+	assertOnePasswordRefresh(t, passwords, first, second)
 }
 
 func (suite *DatabaseTestSuite) TestOsClient_GetConnection_ConnectionError() {

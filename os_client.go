@@ -31,10 +31,10 @@ type osClientImpl struct {
 	opensearchCache *cache.DbaaSCache
 	params          model.DbParams
 	osConfig        *opensearch.Config
-	passwordRefresh sync.Map
 }
 
 type osCache struct {
+	mu                   sync.Mutex
 	client               *opensearchapi.Client
 	connectionProperties map[string]interface{}
 }
@@ -84,13 +84,6 @@ func keepRequestsOnDbaasEndpoint(cfg *opensearch.Config) {
 	if cfg.DiscoverNodesInterval == 0 {
 		cfg.DiscoverNodesInterval = -1
 	}
-}
-
-func (o *osClientImpl) lockPasswordRefresh(key cache.Key) func() {
-	value, _ := o.passwordRefresh.LoadOrStore(key, new(sync.Mutex))
-	mu := value.(*sync.Mutex)
-	mu.Lock()
-	return mu.Unlock
 }
 
 func (o *osClientImpl) newAPIClient() (*opensearchapi.Client, error) {
@@ -144,14 +137,14 @@ func (o *osClientImpl) getNewPassword(ctx context.Context, classifier map[string
 	return "", errors.New("connection string doesn't contain password field")
 }
 
-func (o *osClientImpl) isPasswordValid(ctx context.Context, client *osCache) (bool, error) {
-	prefix := client.connectionProperties["resourcePrefix"].(string)
+func (o *osClientImpl) isPasswordValid(ctx context.Context, cached *osCache, client *opensearchapi.Client) (bool, error) {
+	prefix := cached.connectionProperties["resourcePrefix"].(string)
 	indexName := prefix + "_os_index"
 	existsReq := opensearchapi.ExistsReq{
 		Index: indexName,
 		ID:    "0",
 	}
-	resp, err := client.client.Document.Exists(
+	resp, err := client.Document.Exists(
 		ctx,
 		existsReq,
 	)
