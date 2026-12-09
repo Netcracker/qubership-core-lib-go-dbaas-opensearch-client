@@ -3,7 +3,7 @@
 ## v6
 
 Module path is `github.com/netcracker/qubership-core-lib-go-dbaas-opensearch-client/v6`.
-v5 stays on `github.com/opensearch-project/opensearch-go/v4` v4.8.1 and is not compatible with v6.
+The major version was incremented because driver `github.com/opensearch-project/opensearch-go/v5` is incompatible with code base written against `github.com/opensearch-project/opensearch-go/v4`.
 
 ### Breaking
 
@@ -16,6 +16,6 @@ v5 stays on `github.com/opensearch-project/opensearch-go/v4` v4.8.1 and is not c
 
 ### Runtime
 
-- Node discovery is off unless the config enables it. v5 would replace the DBaaS URL with advertised node addresses.
+- Node discovery is off unless the config enables it. Driver v5 would replace the DBaaS URL with advertised node addresses.
 - `GetClient` closes the previous transport after a password refresh.
 - Concurrent `GetClient` calls refresh a password once per cached database, including calls from different clients that share that cache.

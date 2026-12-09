@@ -10,7 +10,7 @@
 This module provides convenient way of interaction with **opensearch** objects (indices, aliases, templates, etc) provided by dbaas-aggregator.
 `Opensearch dbaas go client` supports _multi-tenancy_ and can work with both _service_ and _tenant_ databases.
 
-v6 is a new module path. It is not a drop-in replacement for v5. See [Changelog](CHANGELOG.md). Driver v4 to v5 breaking changes are in [Migrating from v4 opensearchapi to v5](https://github.com/opensearch-project/opensearch-go/blob/v5.2.3/opensearchapi/UPGRADING_V4_TO_V5.md).
+The major version was incremented because driver `github.com/opensearch-project/opensearch-go/v5` is incompatible with code base written against `github.com/opensearch-project/opensearch-go/v4`. See [Changelog](CHANGELOG.md) and [Migrating from v4 opensearchapi to v5](https://github.com/opensearch-project/opensearch-go/blob/v5.2.3/opensearchapi/UPGRADING_V4_TO_V5.md).
 
 - [Overview](#overview)
 - [Install](#install)
