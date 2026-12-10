@@ -6,14 +6,15 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 
 	dbaasbase "github.com/netcracker/qubership-core-lib-go-dbaas-base-client/v3"
 	"github.com/netcracker/qubership-core-lib-go-dbaas-base-client/v3/cache"
 	"github.com/netcracker/qubership-core-lib-go-dbaas-base-client/v3/model/rest"
-	"github.com/netcracker/qubership-core-lib-go-dbaas-opensearch-client/v5/model"
+	"github.com/netcracker/qubership-core-lib-go-dbaas-opensearch-client/v6/model"
 	"github.com/netcracker/qubership-core-lib-go/v3/utils"
-	"github.com/opensearch-project/opensearch-go/v4"
-	"github.com/opensearch-project/opensearch-go/v4/opensearchapi"
+	"github.com/opensearch-project/opensearch-go/v5"
+	"github.com/opensearch-project/opensearch-go/v5/opensearchapi"
 )
 
 const (
@@ -33,6 +34,7 @@ type osClientImpl struct {
 }
 
 type osCache struct {
+	mu                   sync.Mutex
 	client               *opensearchapi.Client
 	connectionProperties map[string]interface{}
 }
@@ -60,10 +62,7 @@ func (o *osClientImpl) createNewOsClient(ctx context.Context, classifier map[str
 			logger.Debugf("Setting secured transport client")
 			o.osConfig.Transport = sslTransportClient
 		}
-		client, err := opensearchapi.NewClient(
-			opensearchapi.Config{
-				Client: *o.osConfig,
-			})
+		client, err := o.newAPIClient()
 		if err != nil {
 			return nil, err
 		}
@@ -73,6 +72,33 @@ func (o *osClientImpl) createNewOsClient(ctx context.Context, classifier map[str
 			connectionProperties: connectionProperties,
 		}
 		return osClient, nil
+	}
+}
+
+// keepRequestsOnDbaasEndpoint disables v5 node discovery so requests stay on the DBaaS URL.
+func keepRequestsOnDbaasEndpoint(cfg *opensearch.Config) {
+	if cfg.DiscoverNodesOnStart == nil {
+		disabled := false
+		cfg.DiscoverNodesOnStart = &disabled
+	}
+	if cfg.DiscoverNodesInterval == 0 {
+		cfg.DiscoverNodesInterval = -1
+	}
+}
+
+func (o *osClientImpl) newAPIClient() (*opensearchapi.Client, error) {
+	keepRequestsOnDbaasEndpoint(o.osConfig)
+	return opensearchapi.NewClient(opensearchapi.Config{Client: *o.osConfig})
+}
+
+var closeOpensearchClient = (*opensearchapi.Client).Close
+
+func closePreviousOpensearchClient(client *opensearchapi.Client) {
+	if client == nil {
+		return
+	}
+	if err := closeOpensearchClient(client); err != nil {
+		logger.Errorf("failed to stop the previous OpenSearch transport: %v", err)
 	}
 }
 
@@ -111,14 +137,14 @@ func (o *osClientImpl) getNewPassword(ctx context.Context, classifier map[string
 	return "", errors.New("connection string doesn't contain password field")
 }
 
-func (o *osClientImpl) isPasswordValid(ctx context.Context, client *osCache) (bool, error) {
-	prefix := client.connectionProperties["resourcePrefix"].(string)
+func (o *osClientImpl) isPasswordValid(ctx context.Context, cached *osCache, client *opensearchapi.Client) (bool, error) {
+	prefix := cached.connectionProperties["resourcePrefix"].(string)
 	indexName := prefix + "_os_index"
-	existsReq := opensearchapi.DocumentExistsReq{
-		Index:      indexName,
-		DocumentID: "0",
+	existsReq := opensearchapi.ExistsReq{
+		Index: indexName,
+		ID:    "0",
 	}
-	resp, err := client.client.Document.Exists(
+	resp, err := client.Document.Exists(
 		ctx,
 		existsReq,
 	)

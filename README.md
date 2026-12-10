@@ -8,7 +8,9 @@
 # Go-opensearch dbaas client
 
 This module provides convenient way of interaction with **opensearch** objects (indices, aliases, templates, etc) provided by dbaas-aggregator.
-`Opensearch dbaas go client` supports _multi-tenancy_ and can work with both _service_ and _tenant_ databases.  
+`Opensearch dbaas go client` supports _multi-tenancy_ and can work with both _service_ and _tenant_ databases.
+
+The major version was incremented because driver `github.com/opensearch-project/opensearch-go/v5` is incompatible with code base written against `github.com/opensearch-project/opensearch-go/v4`. See [Changelog](CHANGELOG.md) and [Migrating from v4 opensearchapi to v5](https://github.com/opensearch-project/opensearch-go/blob/v5.2.3/opensearchapi/UPGRADING_V4_TO_V5.md).
 
 - [Overview](#overview)
 - [Install](#install)
@@ -41,7 +43,7 @@ User *must* add prefix by themselves. Please take a look on section
 
 To get `opensearch dbaas client` use
 ```go
- go get github.com/netcracker/qubership-core-lib-go-dbaas-opensearch-client@<latest released version>
+ go get github.com/netcracker/qubership-core-lib-go-dbaas-opensearch-client/v6@<latest released version>
 ```
 
 List of all released versions may be found [here](https://github.com/netcracker/qubership-core-lib-go-dbaas-opensearch-client/tags)
@@ -153,6 +155,7 @@ To create osClient use `GetOpensearchClient(config ...*opensearch.Config) (osdba
 Parameters:
 * config *opensearch.Config _optional_ - user may pass desired opensearch.Config or don't pass anything at all. Note that user doesn't have to
   set connection parameters (such as url, user and password) with options, because these parameters will be received from dbaas-aggregator.
+  Node discovery stays off unless `DiscoverNodesOnStart` or a positive `DiscoverNodesInterval` is set.
 
 ```go
     ctx := ctxmanager.InitContext(context.Background(), propagateHeaders()) // preferred way
@@ -286,9 +289,9 @@ import (
   "github.com/netcracker/qubership-core-lib-go/v3/logging"
   dbaasbase "github.com/netcracker/qubership-core-lib-go-dbaas-base-client/v3"
   "github.com/netcracker/qubership-core-lib-go-dbaas-base-client/v3/model/rest"
-  osdbaas "github.com/netcracker/qubership-core-lib-go-dbaas-opensearch-client/v5"
-  osapi "github.com/netcracker/qubership-core-lib-go-dbaas-opensearch-client/v5/api"
-  "github.com/opensearch-project/opensearch-go/v3/opensearchapi"
+  osdbaas "github.com/netcracker/qubership-core-lib-go-dbaas-opensearch-client/v6"
+  osapi "github.com/netcracker/qubership-core-lib-go-dbaas-opensearch-client/v6/api"
+  "github.com/opensearch-project/opensearch-go/v5/opensearchapi"
   "strings"
 )
 
@@ -319,10 +322,10 @@ func main() {
   if(err != nil){
 	  return err
   }
-  req := opensearchapi.DocumentCreateReq{
-	  Index:      indexName,
-	  DocumentID: docId,
-	  Body:       document,
+  req := opensearchapi.CreateReq{
+	  Index: indexName,
+	  ID:    docId,
+	  Body:  document,
   }
   osclient, _ := client.GetClient(suite.ctx)
   createResponse, err := osclient.Document.Create(suite.ctx, req)

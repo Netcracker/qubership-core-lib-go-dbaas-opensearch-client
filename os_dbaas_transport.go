@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/netcracker/qubership-core-lib-go-dbaas-base-client/v3/cache"
-	"github.com/opensearch-project/opensearch-go/v4/opensearchapi"
+	"github.com/opensearch-project/opensearch-go/v5/opensearchapi"
 )
 
 type OpensearchClient interface {
@@ -29,25 +29,36 @@ func (this *OpensearchClientImpl) GetClient(ctx context.Context) (*opensearchapi
 		return nil, err
 	}
 	osClient := conn.(*osCache)
-	if valid, err := clientImpl.isPasswordValid(ctx, osClient); !valid && err == nil {
-		logger.Info("authentication error, try to get new password")
-		password, err := clientImpl.getNewPassword(ctx, classifier, params)
-		if err != nil {
-			return nil, err
-		}
-		clientImpl.osConfig.Password = password
-		osClient.client, err = opensearchapi.NewClient(
-			opensearchapi.Config{
-				Client: *clientImpl.osConfig,
-			})
-		if err != nil {
-			return nil, err
-		}
-		logger.Info("db password updated successfully")
-	} else if err != nil {
+	osClient.mu.Lock()
+	checked := osClient.client
+	osClient.mu.Unlock()
+	valid, pingErr := clientImpl.isPasswordValid(ctx, osClient, checked)
+
+	osClient.mu.Lock()
+	defer osClient.mu.Unlock()
+	if osClient.client != checked {
+		return osClient.client, nil
+	}
+	if pingErr != nil {
+		return nil, pingErr
+	}
+	if valid {
+		return checked, nil
+	}
+	logger.Info("authentication error, try to get new password")
+	password, err := clientImpl.getNewPassword(ctx, classifier, params)
+	if err != nil {
 		return nil, err
 	}
-
+	clientImpl.osConfig.Password = password
+	previous := osClient.client
+	osClient.client, err = clientImpl.newAPIClient()
+	if err != nil {
+		osClient.client = previous
+		return nil, err
+	}
+	closePreviousOpensearchClient(previous)
+	logger.Info("db password updated successfully")
 	return osClient.client, nil
 }
 
