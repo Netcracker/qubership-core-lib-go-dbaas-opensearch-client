@@ -62,16 +62,18 @@ func TestKeepRequestsOnDbaasEndpoint(t *testing.T) {
 }
 
 type stubTransport struct {
-	status int
-	closed chan struct{}
-	need   int32
-	trips  atomic.Int32
-	both   chan struct{}
-	once   sync.Once
+	status   int
+	password string
+	closed   chan struct{}
+	need     int32
+	trips    atomic.Int32
+	both     chan struct{}
+	once     sync.Once
 }
 
 func (t *stubTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	if t.need > 0 {
+	// Count only the password probe. The driver also health-checks this transport.
+	if t.need > 0 && strings.Contains(r.URL.Path, "/_doc/") {
 		if t.trips.Add(1) >= t.need {
 			t.once.Do(func() { close(t.both) })
 		}
@@ -80,6 +82,9 @@ func (t *stubTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	code := t.status
 	if code == 0 {
 		code = http.StatusUnauthorized
+		if user, pass, ok := r.BasicAuth(); ok && user != "" && pass == t.password && t.password != "" {
+			code = http.StatusOK
+		}
 	}
 	return &http.Response{
 		StatusCode: code,
@@ -263,19 +268,22 @@ func TestGetClient_SerializesPasswordRefresh(t *testing.T) {
 		entered:        make(chan struct{}),
 		release:        make(chan struct{}),
 	}
-	impl, _, _ := newTestClient(t, &stubTransport{need: 2, both: make(chan struct{})}, passwords, nil)
+	impl, _, cfg := newTestClient(t, &stubTransport{password: "new-secret", need: 2, both: make(chan struct{})}, passwords, nil)
+	cfg.Username = "user"
 	assertOnePasswordRefresh(t, passwords, impl, impl)
 }
 
 func TestGetClient_SerializesPasswordRefreshAcrossWrappers(t *testing.T) {
-	transport := &stubTransport{need: 2, both: make(chan struct{})}
+	transport := &stubTransport{password: "new-secret", need: 2, both: make(chan struct{})}
 	passwords := &gatingPassword{
 		staticPassword: staticPassword{password: "new-secret"},
 		entered:        make(chan struct{}),
 		release:        make(chan struct{}),
 	}
-	first, _, _ := newTestClient(t, transport, passwords, nil)
-	second, _, _ := newTestClient(t, transport, passwords, first.osClientImpl.opensearchCache)
+	first, _, firstCfg := newTestClient(t, transport, passwords, nil)
+	second, _, secondCfg := newTestClient(t, transport, passwords, first.osClientImpl.opensearchCache)
+	firstCfg.Username = "user"
+	secondCfg.Username = "user"
 	assertOnePasswordRefresh(t, passwords, first, second)
 }
 
